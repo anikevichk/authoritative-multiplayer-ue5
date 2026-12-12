@@ -15,17 +15,17 @@ class UMTeamStatics : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 public:
 	UFUNCTION(BlueprintPure, Category = "Teams")
-	static FORCEINLINE uint8 GetPlayerCountPerTeam() { return PlayerCountPerTeam; }
+	static uint8 GetPlayerCountPerTeam();
 
 	UFUNCTION(BlueprintPure, Category = "Teams")
-	static FORCEINLINE uint8 GetTeamForSlot(uint8 SlotID) { return SlotID / PlayerCountPerTeam; }
+	static FORCEINLINE uint8 GetTeamForSlot(uint8 SlotID) { return SlotID / GetPlayerCountPerTeam(); }
 
 	UFUNCTION(BlueprintPure, Category = "Teams")
-	static FORCEINLINE uint8 GetSlotCount() { return PlayerCountPerTeam * 2; }
+	static FORCEINLINE uint8 GetSlotCount() { return GetPlayerCountPerTeam() * 2; }
 
 	UFUNCTION(BlueprintPure, Category = "Teams")
 	static FORCEINLINE bool IsValidSlot(uint8 SlotID) { return SlotID < GetSlotCount(); }
 
 private:
-	static constexpr uint8 PlayerCountPerTeam = 5;
+	static constexpr uint8 DefaultPlayerCountPerTeam = 5;
 };

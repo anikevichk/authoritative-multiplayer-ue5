@@ -24,6 +24,9 @@ UCLASS()
 class MULTIPLAYERGAME_API AMGameState : public AGameStateBase
 {
 	GENERATED_BODY()
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FMTestAccess;
+#endif
 
 public:
 	void RequestPlayerSelectionChange(APlayerState* RequestingPlayer, uint8 DesiredSlot);
@@ -54,8 +57,15 @@ public:
 	FORCEINLINE bool IsMatchOver() const { return bMatchOver; }
 	FORCEINLINE int32 GetWinningTeam() const { return WinningTeam; }
 private:
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_TeamScores)
 	TArray<int32> TeamScores;
+
+	UFUNCTION()
+	void OnRep_TeamScores();
+
+	TArray<int32> LoggedTeamScores;
+	TMap<FString, int32> LoggedSlots;
+	bool bReceivedSelections = false;
 
 	UPROPERTY(Replicated)
 	float MatchEndServerTime = -1.f;
@@ -74,6 +84,7 @@ private:
 
 	UFUNCTION()
 	void OnRep_PlayerSelectionArray();
+	void LogReceivedSelections();
 
 	bool CanTakeSlot(const APlayerState* RequestingPlayer, uint8 DesiredSlot, FString& OutRejectReason) const;
 	TArray<FPlayerSelection> GetSelectionsAfterMove(const APlayerState* RequestingPlayer, uint8 DesiredSlot) const;
