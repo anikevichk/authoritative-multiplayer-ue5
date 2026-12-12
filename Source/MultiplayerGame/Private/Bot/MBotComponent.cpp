@@ -127,23 +127,40 @@ void UMBotComponent::TickMatch(AMCharacter* Character){
 	const AMGameState* MGameState = GetWorld()->GetGameState<AMGameState>();
 	if (Character->IsDead() || (MGameState && MGameState->IsMatchOver())) return;
 
-	const float Now = GetWorld()->GetTimeSeconds();
-	if (!Target.IsValid() || Target->IsDead() || Now - LastTargetSearchTime >= TargetSearchInterval){
-		LastTargetSearchTime = Now;
-		AMCharacter* NewTarget = FindNearestEnemy(Character);
-		if (NewTarget != Target.Get()){
-			Target = NewTarget;
-			TargetAcquiredTime = Now;
-			if (NewTarget) UE_LOG(LogMBot, Log, TEXT("[Bot] New target %s"), *NewTarget->GetName());
-		}
-	}
+	UpdateTarget(Character);
 	if (!Target.IsValid()) return;
 
+	MoveToTarget(Character);
+	TryAttackTarget(Character);
+}
+
+void UMBotComponent::UpdateTarget(const AMCharacter* Character){
+	/** Looks for the nearest living enemy every TargetSearchInterval, or at once when the current target is gone or dead, and remembers when a new target was picked. */
+	const float Now = GetWorld()->GetTimeSeconds();
+	const bool bNeedsSearch = !Target.IsValid() || Target->IsDead() || Now - LastTargetSearchTime >= TargetSearchInterval;
+	if (!bNeedsSearch) return;
+
+	LastTargetSearchTime = Now;
+	AMCharacter* NewTarget = FindNearestEnemy(Character);
+	if (NewTarget == Target.Get()) return;
+
+	Target = NewTarget;
+	TargetAcquiredTime = Now;
+	if (NewTarget) UE_LOG(LogMBot, Log, TEXT("[Bot] New target %s"), *NewTarget->GetName());
+}
+
+void UMBotComponent::MoveToTarget(AMCharacter* Character) const{
+	/** Walks towards the target with the same movement input a human player uses, so the server checks the movement the same way. */
 	const FVector ToTarget = Target->GetActorLocation() - Character->GetActorLocation();
 	Character->AddMovementInput(ToTarget.GetSafeNormal2D());
+}
 
-	const bool bInRange = ToTarget.Size2D() <= Character->GetAttackRange() * AttackRangeFactor;
-	if (bInRange && Now - TargetAcquiredTime >= ReactionTime) Character->RequestAttack();
+void UMBotComponent::TryAttackTarget(AMCharacter* Character) const{
+	/** Attacks through the same function as a human player once the target is within the attack range and the reaction time since picking it has passed. */
+	const float Distance = FVector::Dist2D(Target->GetActorLocation(), Character->GetActorLocation());
+	const bool bInRange = Distance <= Character->GetAttackRange() * AttackRangeFactor;
+	const bool bReacted = GetWorld()->GetTimeSeconds() - TargetAcquiredTime >= ReactionTime;
+	if (bInRange && bReacted) Character->RequestAttack();
 }
 
 AMCharacter* UMBotComponent::FindNearestEnemy(const AMCharacter* Character) const{

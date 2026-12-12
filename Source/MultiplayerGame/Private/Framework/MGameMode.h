@@ -43,6 +43,8 @@ private:
 
 	FTimerHandle MatchTimer;
 
+	bool AwardKill(AController* Killer);
+	void ScheduleRespawn(class AMPlayerController* VictimController, const FString& KillerName);
 	void RespawnPlayer(TWeakObjectPtr<AController> Controller);
 	void OnMatchTimeUp();
 	void EndMatch(int32 WinningTeam);

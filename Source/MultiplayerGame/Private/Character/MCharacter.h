@@ -107,6 +107,7 @@ private:
 
 	bool IsAttackReady(float Tolerance = 0.f) const;
 	void PerformAttack();
+	TArray<AMCharacter*> FindEnemiesInAttackRange() const;
 	void PlayMontage(class UAnimMontage* Montage);
 
 	UPROPERTY(ReplicatedUsing = OnRep_TeamID)

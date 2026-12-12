@@ -223,9 +223,25 @@ bool AMCharacter::IsAttackReady(float Tolerance) const{
 }
 
 void AMCharacter::PerformAttack(){
-	/** Sweeps a sphere in front of the character and damages every enemy character it hits; bots deal reduced damage. Server only. */
+	/** Damages every enemy character in front of the character; bots deal reduced damage. Server only. */
 	Multicast_PlayAttack();
 
+	const APlayerState* OwnerPlayerState = GetPlayerState();
+	const float Damage = OwnerPlayerState && OwnerPlayerState->IsABot() ? AttackDamage * BotDamageMultiplier : AttackDamage;
+
+	const TArray<AMCharacter*> Targets = FindEnemiesInAttackRange();
+	for (AMCharacter* Target : Targets){
+		UGameplayStatics::ApplyDamage(Target, Damage, GetController(), this, UDamageType::StaticClass());
+		UE_LOG(LogMCombat, Log, TEXT("[Server] %s hit %s for %.0f damage"), *GetOwnerName(), *Target->GetOwnerName(), Damage);
+	}
+
+	if (Targets.IsEmpty()){
+		UE_LOG(LogMCombat, Log, TEXT("[Server] %s attacked and missed"), *GetOwnerName());
+	}
+}
+
+TArray<AMCharacter*> AMCharacter::FindEnemiesInAttackRange() const{
+	/** Sweeps a sphere from the character forward by the attack range and returns each living enemy character it touches once; allies and the attacker are skipped. */
 	const FVector Start = GetActorLocation();
 	const FVector End = Start + GetActorForwardVector() * AttackRange;
 
@@ -236,22 +252,13 @@ void AMCharacter::PerformAttack(){
 	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity,
 		FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(AttackRadius), QueryParams);
 
-	const APlayerState* OwnerPlayerState = GetPlayerState();
-	const float Damage = OwnerPlayerState && OwnerPlayerState->IsABot() ? AttackDamage * BotDamageMultiplier : AttackDamage;
-
-	TSet<AActor*> DamagedActors;
+	TArray<AMCharacter*> Enemies;
 	for (const FHitResult& Hit : Hits){
 		AMCharacter* Target = Cast<AMCharacter>(Hit.GetActor());
-		if (!Target || DamagedActors.Contains(Target) || Target->IsDead() || Target->GetGenericTeamId() == TeamID) continue;
-
-		DamagedActors.Add(Target);
-		UGameplayStatics::ApplyDamage(Target, Damage, GetController(), this, UDamageType::StaticClass());
-		UE_LOG(LogMCombat, Log, TEXT("[Server] %s hit %s for %.0f damage"), *GetOwnerName(), *Target->GetOwnerName(), Damage);
+		if (!Target || Target->IsDead() || Target->GetGenericTeamId() == TeamID) continue;
+		Enemies.AddUnique(Target);
 	}
-
-	if (DamagedActors.IsEmpty()){
-		UE_LOG(LogMCombat, Log, TEXT("[Server] %s attacked and missed"), *GetOwnerName());
-	}
+	return Enemies;
 }
 
 void AMCharacter::PlayMontage(UAnimMontage* Montage){

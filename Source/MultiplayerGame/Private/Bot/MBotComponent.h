@@ -40,6 +40,9 @@ private:
 
 	void TickLobby(class ALobbyPlayerController* LobbyController);
 	void TickMatch(AMCharacter* Character);
+	void UpdateTarget(const AMCharacter* Character);
+	void MoveToTarget(AMCharacter* Character) const;
+	void TryAttackTarget(AMCharacter* Character) const;
 
 	int32 ChooseFreeSlot(const class AMGameState* MGameState) const;
 	int32 ChooseBalancingSlot(const class AMGameState* MGameState, const struct FPlayerSelection& OwnSelection) const;

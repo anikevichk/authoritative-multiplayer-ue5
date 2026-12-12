@@ -34,13 +34,13 @@ public:
 	float GetLookPitchOffset() const {return LookRotationOffset.Pitch;}
 	
 private:
-	UPROPERTY(EditAnywhere)
+	UPROPERTY()
 	class ACharacter* OwnerCharacter;
 
-	UPROPERTY(EditAnywhere)
+	UPROPERTY()
 	class UCharacterMovementComponent* OwnerMovementComponent;
 
-	UPROPERTY(EditAnywhere, Category = "Animation")
+	UPROPERTY(EditDefaultsOnly, Category = "Animation")
 	float SmoothedYawLerpSpeed = 1.0f;
 	
 	float MovementSpeed;

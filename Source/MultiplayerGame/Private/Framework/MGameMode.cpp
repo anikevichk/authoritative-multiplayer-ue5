@@ -78,25 +78,35 @@ bool AMGameMode::ShouldSpawnAtStartSpot(AController* Player) {
 }
 
 void AMGameMode::CharacterKilled(AMCharacter* Victim, AController* Killer) {
-	/** Gives a point to the team of the killer, ends the match when the team reaches the winning score and otherwise schedules the respawn of a killed player; all of it is decided only by the server. */
-	AMGameState* MGameState = GetMGameState();
+	/** Handles a kill reported by a character: gives the point to the killer's team and, unless that ended the match, schedules the respawn of the victim; all of it is decided only by the server. */
+	const AMGameState* MGameState = GetMGameState();
 	if (!Victim || !MGameState || MGameState->IsMatchOver()) return;
 
-	const FGenericTeamId KillerTeam = FGenericTeamId::GetTeamIdentifier(Killer ? Killer->GetPawn() : nullptr);
-	if (KillerTeam != FGenericTeamId::NoTeam) {
-		const int32 TeamScore = MGameState->AddTeamScore(KillerTeam.GetId());
-		UE_LOG(LogMGame, Log, TEXT("[Server] Team %d scored, score %d:%d"), KillerTeam.GetId(), MGameState->GetTeamScore(0), MGameState->GetTeamScore(1));
-
-		if (TeamScore >= ScoreToWin) {
-			EndMatch(KillerTeam.GetId());
-			return;
-		}
-	}
-
-	AMPlayerController* VictimController = Victim->GetController<AMPlayerController>();
-	if (!VictimController) return;
+	if (AwardKill(Killer)) return;
 
 	const FString KillerName = Killer && Killer->PlayerState ? Killer->PlayerState->GetPlayerName() : FString();
+	ScheduleRespawn(Victim->GetController<AMPlayerController>(), KillerName);
+}
+
+bool AMGameMode::AwardKill(AController* Killer) {
+	/** Gives one point to the team of the killer and ends the match when the team reaches the winning score; returns true if the match ended. */
+	AMGameState* MGameState = GetMGameState();
+	const FGenericTeamId KillerTeam = FGenericTeamId::GetTeamIdentifier(Killer ? Killer->GetPawn() : nullptr);
+	if (!MGameState || KillerTeam == FGenericTeamId::NoTeam) return false;
+
+	const int32 TeamScore = MGameState->AddTeamScore(KillerTeam.GetId());
+	UE_LOG(LogMGame, Log, TEXT("[Server] Team %d scored, score %d:%d"), KillerTeam.GetId(), MGameState->GetTeamScore(0), MGameState->GetTeamScore(1));
+
+	if (TeamScore < ScoreToWin) return false;
+	EndMatch(KillerTeam.GetId());
+	return true;
+}
+
+void AMGameMode::ScheduleRespawn(AMPlayerController* VictimController, const FString& KillerName) {
+	/** Shows the death screen to the killed player with the server time of the respawn and starts the respawn timer. */
+	const AMGameState* MGameState = GetMGameState();
+	if (!VictimController || !MGameState) return;
+
 	const float RespawnServerTime = MGameState->GetServerWorldTimeSeconds() + RespawnDelay;
 	VictimController->Client_ShowDeathScreen(KillerName, RespawnServerTime);
 
