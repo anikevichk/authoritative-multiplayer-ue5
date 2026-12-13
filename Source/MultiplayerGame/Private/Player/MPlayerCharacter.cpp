@@ -9,7 +9,8 @@
 #include "GameFramework/PlayerController.h"
 
 
-AMPlayerCharacter::AMPlayerCharacter(){
+AMPlayerCharacter::AMPlayerCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer){
 	/** Creates the camera on a spring arm and makes the character turn towards its movement. */
 	SpringArm = CreateDefaultSubobject<USpringArmComponent>("Spring Arm");
 	SpringArm->SetupAttachment(GetRootComponent());
@@ -28,7 +29,8 @@ void AMPlayerCharacter::PawnClientRestart(){
 	Super::PawnClientRestart();
 	APlayerController* PlayerController = GetController<APlayerController>();
 	if (PlayerController){
-		UEnhancedInputLocalPlayerSubsystem* InputSubsystem = PlayerController->GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+		UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
+			PlayerController->GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
 		if (InputSubsystem){
 			InputSubsystem->RemoveMappingContext(InputMappingContext);
 			InputSubsystem->AddMappingContext(InputMappingContext, 0);
@@ -43,9 +45,12 @@ void AMPlayerCharacter::SetupPlayerInputComponent(class UInputComponent* PlayerI
 	UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent);
 	if (EnhancedInputComponent){
 		EnhancedInputComponent->BindAction(JumpInputAction, ETriggerEvent::Triggered, this, &AMPlayerCharacter::Jump);
-		EnhancedInputComponent->BindAction(LookInputAction, ETriggerEvent::Triggered, this, &AMPlayerCharacter::HandleLookInput);
-		EnhancedInputComponent->BindAction(MoveInputAction, ETriggerEvent::Triggered, this, &AMPlayerCharacter::HandleMoveInput);
-		EnhancedInputComponent->BindAction(AttackInputAction, ETriggerEvent::Started, this, &AMPlayerCharacter::RequestAttack);
+		EnhancedInputComponent->BindAction(
+			LookInputAction, ETriggerEvent::Triggered, this, &AMPlayerCharacter::HandleLookInput);
+		EnhancedInputComponent->BindAction(
+			MoveInputAction, ETriggerEvent::Triggered, this, &AMPlayerCharacter::HandleMoveInput);
+		EnhancedInputComponent->BindAction(
+			AttackInputAction, ETriggerEvent::Started, this, &AMPlayerCharacter::RequestAttack);
 	}
 }
 

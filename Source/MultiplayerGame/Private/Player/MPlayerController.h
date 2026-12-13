@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "Player/MClockSync.h"
 #include "MPlayerController.generated.h"
 
 UCLASS()
@@ -19,7 +20,23 @@ public:
 	UFUNCTION(Client, Reliable)
 	void Client_ShowDeathScreen(const FString& KillerName, float RespawnServerTime);
 
+	double GetSeenServerTime() const;
+
 private:
+	UPROPERTY(EditDefaultsOnly, Category = "Network")
+	float ClockSyncInterval = 1.f;
+
+	FMClockSync ClockSync;
+	FTimerHandle ClockSyncTimer;
+
+	void RequestServerTime();
+
+	UFUNCTION(Server, Unreliable)
+	void Server_RequestServerTime(double ClientTime);
+
+	UFUNCTION(Client, Unreliable)
+	void Client_ReportServerTime(double ClientTime, double ServerTime);
+
 	void BindMatchState();
 	void HandleMatchOver(int32 WinningTeam);
 

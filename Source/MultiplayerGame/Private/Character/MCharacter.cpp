@@ -2,23 +2,28 @@
 
 
 #include "Character/MCharacter.h"
+#include "Character/MCharacterMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/WidgetComponent.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/MPlayerState.h"
+#include "Player/MPlayerController.h"
 #include "Framework/MGameMode.h"
 #include "Framework/MGameState.h"
 #include "Widgets/HealthBarWidget.h"
 #include "MLogCategories.h"
 
-AMCharacter::AMCharacter(){
-	/** Enables ticking, turns off mesh collision and adds the health bar above the head; the team is set on possess. */
+AMCharacter::AMCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UMCharacterMovementComponent>(
+		ACharacter::CharacterMovementComponentName)){
+	/** Uses the logging movement component, enables ticking and adds the health bar above the head. */
 	PrimaryActorTick.bCanEverTick = true;
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
@@ -35,6 +40,37 @@ void AMCharacter::BeginPlay(){
 
 	if (HasAuthority()) Health = MaxHealth;
 	UpdateHealthBar();
+}
+
+void AMCharacter::Tick(float DeltaSeconds){
+	/** Records the position on the server every frame for lag compensation. */
+	Super::Tick(DeltaSeconds);
+	if (HasAuthority()) RecordLocation();
+}
+
+void AMCharacter::RecordLocation(){
+	/** Adds the current server position to the history and drops samples older than the longest allowed rewind. */
+	const double Now = GetWorld()->GetTimeSeconds();
+	LocationHistory.Add({Now, GetActorLocation()});
+	const int32 FirstKept = LocationHistory.IndexOfByPredicate([&](const FMLocationSample& Sample){
+		return Sample.Time >= Now - MaxRewindTime - 0.1;
+	});
+	if (FirstKept > 0) LocationHistory.RemoveAt(0, FirstKept);
+}
+
+FVector AMCharacter::GetLocationAtTime(double Time) const{
+	/** Returns the position at the given server time, interpolated between the recorded samples. */
+	if (LocationHistory.IsEmpty() || Time >= LocationHistory.Last().Time) return GetActorLocation();
+	if (Time <= LocationHistory[0].Time) return LocationHistory[0].Location;
+
+	for (int32 Index = LocationHistory.Num() - 1; Index > 0; Index--){
+		const FMLocationSample& Before = LocationHistory[Index - 1];
+		const FMLocationSample& After = LocationHistory[Index];
+		if (Time < Before.Time) continue;
+		const double Alpha = After.Time > Before.Time ? (Time - Before.Time) / (After.Time - Before.Time) : 1.0;
+		return FMath::Lerp(Before.Location, After.Location, Alpha);
+	}
+	return LocationHistory[0].Location;
 }
 
 void AMCharacter::PossessedBy(AController* NewController){
@@ -56,20 +92,23 @@ void AMCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(AMCharacter, LastHitDirection);
 }
 
-float AMCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser){
-	/** Reduces the health on the server only and remembers the direction of the hit; clients get both values through replication. */
+float AMCharacter::TakeDamage(
+	float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser){
+	/** Reduces the health on the server and remembers the hit direction; clients get both by replication. */
 	const float AppliedDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 	if (!HasAuthority() || IsDead() || AppliedDamage <= 0.f) return 0.f;
 
 	if (DamageCauser) LastHitDirection = (GetActorLocation() - DamageCauser->GetActorLocation()).GetSafeNormal2D();
 	Health = FMath::Clamp(Health - AppliedDamage, 0.f, MaxHealth);
 	UpdateHealthBar();
+	LogStateValue(true, TEXT("Health.") + GetOwnerName(), FMath::RoundToInt(Health));
 
 	UE_LOG(LogMCombat, Log, TEXT("[Server] %s has %.0f/%.0f health"), *GetOwnerName(), Health, MaxHealth);
 	if (IsDead()){
 		UE_LOG(LogMCombat, Log, TEXT("[Server] %s died"), *GetOwnerName());
 		HandleDeath();
-		if (AMGameMode* GameMode = GetWorld()->GetAuthGameMode<AMGameMode>()) GameMode->CharacterKilled(this, EventInstigator);
+		if (AMGameMode* GameMode = GetWorld()->GetAuthGameMode<AMGameMode>())
+			GameMode->CharacterKilled(this, EventInstigator);
 	}
 	else{
 		Multicast_PlayHitReact(GetHitDirection(DamageCauser));
@@ -79,8 +118,9 @@ float AMCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEven
 }
 
 void AMCharacter::OnRep_Health(){
-	/** Updates the health bar on a client when the server changes the health, and handles the death once it reaches zero. */
+	/** Updates the health bar on a client, logs the received value and handles the death. */
 	UpdateHealthBar();
+	LogStateValue(false, TEXT("Health.") + GetOwnerName(), FMath::RoundToInt(Health));
 	if (IsDead()) HandleDeath();
 }
 
@@ -90,7 +130,7 @@ bool AMCharacter::IsDead() const{
 }
 
 void AMCharacter::HandleDeath(){
-	/** Stops all movement and player input (the camera stays still), turns off the capsule, hides the health bar and lets the body fall as a ragdoll pushed away from the last hit, with the animation paused, so bones without physics bodies (eyelids, weapon) stop moving. Runs once on every machine; the ragdoll is only visual, so a dedicated server skips it. */
+	/** Stops movement and input and turns the body into a ragdoll; only visual, skipped on a dedicated server. */
 	if (bDeathHandled) return;
 	bDeathHandled = true;
 
@@ -134,7 +174,7 @@ void AMCharacter::OnRep_TeamID(){
 }
 
 void AMCharacter::ApplyTeamMesh(){
-	/** Swaps the mesh for the skin of the character's team, so that allies and enemies are easy to tell apart; only visual, so a dedicated server skips it. */
+	/** Sets the mesh of the character's team; only visual, skipped on a dedicated server. */
 	if (GetNetMode() == NM_DedicatedServer || !TeamMeshes.IsValidIndex(TeamID.GetId())) return;
 
 	USkeletalMesh* TeamMesh = TeamMeshes[TeamID.GetId()];
@@ -147,7 +187,8 @@ void AMCharacter::LogReceivedTeam(){
 
 	LoggedTeamID = TeamID;
 	const TCHAR* Ownership = GetLocalRole() == ROLE_AutonomousProxy ? TEXT("own") : TEXT("remote");
-	UE_LOG(LogMTeam, Log, TEXT("[Client] %s is in team %d (%s, %s)"), *GetOwnerName(), TeamID.GetId(), *GetName(), Ownership);
+	UE_LOG(LogMTeam, Log, TEXT(
+		"[Client] %s is in team %d (%s, %s)"), *GetOwnerName(), TeamID.GetId(), *GetName(), Ownership);
 }
 
 FString AMCharacter::GetOwnerName() const{
@@ -162,19 +203,23 @@ FGenericTeamId AMCharacter::GetGenericTeamId() const{
 }
 
 void AMCharacter::RequestAttack(){
-	/** Starts an attack: the owning client plays the animation at once (prediction) and asks the server to resolve the hit. */
-	if (IsDead() || !IsAttackReady()) return;
+	/** Plays the attack at once on the owning client (prediction) and asks the server to resolve the hit. */
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (IsDead() || !IsAttackReady(Now)) return;
 
-	LastAttackTime = GetWorld()->GetTimeSeconds();
+	LastAttackTime = Now;
 	PlayMontage(AttackMontage);
 
-	if (HasAuthority()) PerformAttack();
-	else Server_Attack();
-	
+	if (HasAuthority()) PerformAttack(Now);
+	else if (const AMPlayerController* PlayerController = GetController<AMPlayerController>()) {
+		AttackRequestSentTime = FPlatformTime::Seconds();
+		Server_Attack(PlayerController->GetSeenServerTime());
+	}
+
 }
 
-void AMCharacter::Server_Attack_Implementation(){
-	/** Runs on the server when the owning client attacks; the match state, death and the cooldown are checked again because the client cannot be trusted. */
+void AMCharacter::Server_Attack_Implementation(double ClientServerTime){
+	/** Validates a client attack (match, death, time, cooldown) and resolves it at the time the client saw. */
 	const AMGameState* MGameState = GetWorld()->GetGameState<AMGameState>();
 	if (MGameState && MGameState->IsMatchOver()){
 		UE_LOG(LogMCombat, Warning, TEXT("[Server] Rejected attack from %s: match is over"), *GetOwnerName());
@@ -184,79 +229,103 @@ void AMCharacter::Server_Attack_Implementation(){
 		UE_LOG(LogMCombat, Warning, TEXT("[Server] Rejected attack from %s: character is dead"), *GetOwnerName());
 		return;
 	}
-	if (!IsAttackReady(AttackCooldownTolerance)){
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (ClientServerTime > Now + MaxClientTimeAhead){
+		UE_LOG(LogMCombat, Warning, TEXT("[Server] Rejected attack from %s: time is in the future (%.2fs ahead)"),
+			*GetOwnerName(), ClientServerTime - Now);
+		return;
+	}
+	const double AttackTime = FMath::Max(ClientServerTime, Now - MaxRewindTime);
+	if (!IsAttackReady(AttackTime, AttackCooldownTolerance)){
 		UE_LOG(LogMCombat, Warning, TEXT("[Server] Rejected attack from %s: cooldown not finished (%.2fs left)"),
-			*GetOwnerName(), AttackCooldown - (GetWorld()->GetTimeSeconds() - LastAttackTime));
+			*GetOwnerName(), AttackCooldown - (AttackTime - LastAttackTime));
 		return;
 	}
 
-	LastAttackTime = GetWorld()->GetTimeSeconds();
-	PerformAttack();
+	LastAttackTime = AttackTime;
+	PerformAttack(AttackTime);
+}
+
+void AMCharacter::Server_ReportHealth_Implementation(float ClientHealth){
+	/** Rejects health sent by a client (only CheatSetHealth does it); health is owned by the server. */
+	UE_LOG(LogMCombat, Warning,
+		TEXT("[Server] Rejected health change from %s: client reported %.0f, server value %.0f"), *GetOwnerName(),
+		ClientHealth, Health);
 }
 
 void AMCharacter::Multicast_PlayAttack_Implementation(){
-	/** Plays the attack animation on all machines except the one that already played it. */
-	if (IsLocallyControlled()) return;
+	/** Plays the attack on other machines; on the attacker's client logs the server response time. */
+	if (IsLocallyControlled()) {
+		if (!HasAuthority() && AttackRequestSentTime > 0.0) {
+			UE_LOG(LogMPerf, Log, TEXT("[Client] Perf response_ms=%.1f"),
+				(FPlatformTime::Seconds() - AttackRequestSentTime) * 1000.0);
+			AttackRequestSentTime = 0.0;
+		}
+		return;
+	}
 	PlayMontage(AttackMontage);
 }
 
 void AMCharacter::Multicast_PlayHitReact_Implementation(EHitDirection Direction){
-	/** Plays the hit reaction for the given side on all machines, including the owner of the hit character, since only the server knows about the hit. */
+	/** Plays the hit reaction for the given side on all machines, since only the server knows about the hit. */
 	if (UAnimMontage* const* Montage = HitReactMontages.Find(Direction)) PlayMontage(*Montage);
 }
 
 EHitDirection AMCharacter::GetHitDirection(const AActor* DamageCauser) const{
-	/** Returns the side of the character the attacker stands on, comparing the direction to the attacker with the forward and right vectors. */
+	/** Returns the side of the character the attacker stands on. */
 	if (!DamageCauser) return EHitDirection::Front;
 
 	const FVector ToCauser = (DamageCauser->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 	const float ForwardDot = FVector::DotProduct(GetActorForwardVector(), ToCauser);
 	const float RightDot = FVector::DotProduct(GetActorRightVector(), ToCauser);
 
-	if (FMath::Abs(ForwardDot) >= FMath::Abs(RightDot)) return ForwardDot >= 0.f ? EHitDirection::Front : EHitDirection::Back;
+	if (FMath::Abs(ForwardDot) >= FMath::Abs(RightDot))
+		return ForwardDot >= 0.f ? EHitDirection::Front : EHitDirection::Back;
 	return RightDot >= 0.f ? EHitDirection::Right : EHitDirection::Left;
 }
 
-bool AMCharacter::IsAttackReady(float Tolerance) const{
-	/** Returns true when the attack cooldown has passed; the tolerance absorbs network jitter between requests. */
-	return GetWorld()->GetTimeSeconds() - LastAttackTime >= AttackCooldown - Tolerance;
+bool AMCharacter::IsAttackReady(double Time, float Tolerance) const{
+	/** Returns true when the cooldown has passed by the given time, minus the tolerance. */
+	return Time - LastAttackTime >= AttackCooldown - Tolerance;
 }
 
-void AMCharacter::PerformAttack(){
-	/** Damages every enemy character in front of the character; bots deal reduced damage. Server only. */
+void AMCharacter::PerformAttack(double HitTime){
+	/** Damages every enemy that was in front of the character at the given server time. Server only. */
 	Multicast_PlayAttack();
+	const float RewindMs = (GetWorld()->GetTimeSeconds() - HitTime) * 1000.f;
 
 	const APlayerState* OwnerPlayerState = GetPlayerState();
-	const float Damage = OwnerPlayerState && OwnerPlayerState->IsABot() ? AttackDamage * BotDamageMultiplier : AttackDamage;
+	const float Damage = OwnerPlayerState && OwnerPlayerState->IsABot() 
+		? AttackDamage * BotDamageMultiplier
+		: AttackDamage;
 
-	const TArray<AMCharacter*> Targets = FindEnemiesInAttackRange();
+	const TArray<AMCharacter*> Targets = FindEnemiesInAttackRange(HitTime);
 	for (AMCharacter* Target : Targets){
 		UGameplayStatics::ApplyDamage(Target, Damage, GetController(), this, UDamageType::StaticClass());
-		UE_LOG(LogMCombat, Log, TEXT("[Server] %s hit %s for %.0f damage"), *GetOwnerName(), *Target->GetOwnerName(), Damage);
+		UE_LOG(LogMCombat, Log, TEXT("[Server] %s hit %s for %.0f damage (rewound %.0f ms)"), *GetOwnerName(),
+			*Target->GetOwnerName(), Damage, RewindMs);
 	}
 
 	if (Targets.IsEmpty()){
-		UE_LOG(LogMCombat, Log, TEXT("[Server] %s attacked and missed"), *GetOwnerName());
+		UE_LOG(LogMCombat, Log, TEXT("[Server] %s attacked and missed (rewound %.0f ms)"), *GetOwnerName(), RewindMs);
 	}
 }
 
-TArray<AMCharacter*> AMCharacter::FindEnemiesInAttackRange() const{
-	/** Sweeps a sphere from the character forward by the attack range and returns each living enemy character it touches once; allies and the attacker are skipped. */
+TArray<AMCharacter*> AMCharacter::FindEnemiesInAttackRange(double HitTime) const{
+	/** Returns living enemies touched by the attack, using their positions at the given server time. */
 	const FVector Start = GetActorLocation();
 	const FVector End = Start + GetActorForwardVector() * AttackRange;
 
-	FCollisionQueryParams QueryParams;
-	QueryParams.AddIgnoredActor(this);
-
-	TArray<FHitResult> Hits;
-	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity,
-		FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(AttackRadius), QueryParams);
-
 	TArray<AMCharacter*> Enemies;
-	for (const FHitResult& Hit : Hits){
-		AMCharacter* Target = Cast<AMCharacter>(Hit.GetActor());
-		if (!Target || Target->IsDead() || Target->GetGenericTeamId() == TeamID) continue;
-		Enemies.AddUnique(Target);
+	for (AMCharacter* Target : TActorRange<AMCharacter>(GetWorld())){
+		if (Target == this || Target->IsDead() || Target->GetGenericTeamId() == TeamID) continue;
+
+		const FVector TargetLocation = Target->GetLocationAtTime(HitTime);
+		const FVector Offset = TargetLocation - FMath::ClosestPointOnSegment(TargetLocation, Start, End);
+		const UCapsuleComponent* Capsule = Target->GetCapsuleComponent();
+		const bool bTouches = Offset.Size2D() <= AttackRadius + Capsule->GetScaledCapsuleRadius()
+			&& FMath::Abs(Offset.Z) <= AttackRadius + Capsule->GetScaledCapsuleHalfHeight();
+		if (bTouches) Enemies.Add(Target);
 	}
 	return Enemies;
 }

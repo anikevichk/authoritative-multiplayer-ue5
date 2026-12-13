@@ -16,18 +16,27 @@ enum class EHitDirection : uint8
 	Right
 };
 
+struct FMLocationSample{
+	double Time;
+	FVector Location;
+};
+
 UCLASS()
 class AMCharacter : public ACharacter, public IGenericTeamAgentInterface
 {
 	GENERATED_BODY()
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FMTestAccess;
+#endif
 
 public:
-	AMCharacter();
+	AMCharacter(const FObjectInitializer& ObjectInitializer);
 
 protected:
 	virtual void BeginPlay() override;
 
 public:
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void OnRep_PlayerState() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -35,7 +44,8 @@ public:
 	virtual void SetGenericTeamId(const FGenericTeamId& NewTeamID) override;
 	virtual FGenericTeamId GetGenericTeamId() const override;
 
-	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator,
+		AActor* DamageCauser) override;
 
 	void RequestAttack();
 
@@ -92,10 +102,25 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Combat")
 	float AttackCooldownTolerance = 0.1f;
 
-	float LastAttackTime = -1000.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Combat")
+	float MaxRewindTime = 0.6f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat")
+	float MaxClientTimeAhead = 0.05f;
+
+	double LastAttackTime = -1000.0;
+	double AttackRequestSentTime = 0.0;
+
+	TArray<FMLocationSample> LocationHistory;
+
+	void RecordLocation();
+	FVector GetLocationAtTime(double Time) const;
 
 	UFUNCTION(Server, Reliable)
-	void Server_Attack();
+	void Server_Attack(double ClientServerTime);
+
+	UFUNCTION(Server, Reliable)
+	void Server_ReportHealth(float ClientHealth);
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void Multicast_PlayAttack();
@@ -105,9 +130,9 @@ private:
 
 	EHitDirection GetHitDirection(const AActor* DamageCauser) const;
 
-	bool IsAttackReady(float Tolerance = 0.f) const;
-	void PerformAttack();
-	TArray<AMCharacter*> FindEnemiesInAttackRange() const;
+	bool IsAttackReady(double Time, float Tolerance = 0.f) const;
+	void PerformAttack(double HitTime);
+	TArray<AMCharacter*> FindEnemiesInAttackRange(double HitTime) const;
 	void PlayMontage(class UAnimMontage* Montage);
 
 	UPROPERTY(ReplicatedUsing = OnRep_TeamID)

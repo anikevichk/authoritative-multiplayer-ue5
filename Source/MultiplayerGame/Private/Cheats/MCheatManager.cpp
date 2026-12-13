@@ -1,26 +1,31 @@
 #include "Cheats/MCheatManager.h"
 #include "Character/MCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Player/LobbyPlayerController.h"
 #include "MLogCategories.h"
 
 void UMCheatManager::CheatSpamAttack(int32 Count){
-	/** Test console command: sends several attack requests at once, skipping the client cooldown, to show that the server rejects them. */
+	/** Test command: sends several attacks at once, skipping the client cooldown. */
 	AMCharacter* Character = GetClientCharacter();
 	if (!Character) return;
 
+	const AGameStateBase* GameState = Character->GetWorld()->GetGameState();
+	if (!GameState) return;
+
 	UE_LOG(LogMCombat, Warning, TEXT("[Client] Sending %d attack requests without the cooldown check"), Count);
-	for (int32 i = 0; i < Count; i++) Character->Server_Attack();
+	for (int32 i = 0; i < Count; i++) Character->Server_Attack(GameState->GetServerWorldTimeSeconds());
 }
 
 void UMCheatManager::CheatSpeed(float Multiplier){
-	/** Test console command: makes the character faster only on the client to show that the server corrects the position with its own speed. */
+	/** Test command: makes the character faster only on the client; the server corrects it. */
 	AMCharacter* Character = GetClientCharacter();
 	if (!Character) return;
 
 	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
-	const float DefaultSpeed = Character->GetClass()->GetDefaultObject<AMCharacter>()->GetCharacterMovement()->MaxWalkSpeed;
+	const float DefaultSpeed =
+		Character->GetClass()->GetDefaultObject<AMCharacter>()->GetCharacterMovement()->MaxWalkSpeed;
 	Movement->MaxWalkSpeed = DefaultSpeed * Multiplier;
 	UE_LOG(LogMGame, Warning, TEXT("[Client] Walk speed set to %.0f only on the client"), Movement->MaxWalkSpeed);
 }
@@ -36,17 +41,18 @@ void UMCheatManager::CheatTeleport(float Distance){
 }
 
 void UMCheatManager::CheatSetHealth(float NewHealth){
-	/** Test console command: changes the health only on the client to show that the server keeps its own value for damage and death. */
+	/** Test command: changes the health on the client and sends it to the server, which rejects it. */
 	AMCharacter* Character = GetClientCharacter();
 	if (!Character) return;
 
 	Character->Health = NewHealth;
 	Character->UpdateHealthBar();
-	UE_LOG(LogMCombat, Warning, TEXT("[Client] Health set to %.0f only on the client"), NewHealth);
+	UE_LOG(LogMCombat, Warning, TEXT("[Client] Health set to %.0f on the client and sent to the server"), NewHealth);
+	Character->Server_ReportHealth(NewHealth);
 }
 
 void UMCheatManager::CheatRequestSlot(int32 SlotID){
-	/** Test console command: asks for any slot number, also one outside the lobby or a taken one, without the checks of the lobby widget. */
+	/** Test command: asks for any slot number, skipping the checks of the lobby widget. */
 	ALobbyPlayerController* LobbyPlayerController = GetLobbyPlayerController();
 	if (!LobbyPlayerController) return;
 
@@ -55,12 +61,13 @@ void UMCheatManager::CheatRequestSlot(int32 SlotID){
 }
 
 void UMCheatManager::CheatSpamSlot(int32 SlotID, int32 Count){
-	/** Test console command: sends several requests for the same slot at once to show that the server limits their rate. */
+	/** Test command: sends many requests for one slot at once; the server limits their rate. */
 	ALobbyPlayerController* LobbyPlayerController = GetLobbyPlayerController();
 	if (!LobbyPlayerController) return;
 
 	UE_LOG(LogMLobby, Warning, TEXT("[Client] Sending %d requests for slot %d at once"), Count, SlotID);
-	for (int32 i = 0; i < Count; i++) LobbyPlayerController->Server_RequestSlotSelectionChange(static_cast<uint8>(SlotID));
+	for (int32 i = 0; i < Count; i++)
+		LobbyPlayerController->Server_RequestSlotSelectionChange(static_cast<uint8>(SlotID));
 }
 
 ALobbyPlayerController* UMCheatManager::GetLobbyPlayerController() const{
@@ -69,7 +76,7 @@ ALobbyPlayerController* UMCheatManager::GetLobbyPlayerController() const{
 }
 
 APlayerController* UMCheatManager::GetClientController() const{
-	/** Returns the owning controller on a client, or null on the server where the test commands would skip the network. */
+	/** Returns the owning controller on a client, or null on the server. */
 	APlayerController* PlayerController = GetOuterAPlayerController();
 	return PlayerController && !PlayerController->HasAuthority() ? PlayerController : nullptr;
 }

@@ -3,6 +3,7 @@
 #include "Bot/MBotComponent.h"
 #include "Cheats/MCheatManager.h"
 #include "Framework/MGameState.h"
+#include "TimerManager.h"
 #include "Widgets/DeathScreenWidget.h"
 #include "Widgets/MatchHUDWidget.h"
 #include "MLogCategories.h"
@@ -13,7 +14,7 @@ AMPlayerController::AMPlayerController(){
 }
 
 void AMPlayerController::BeginPlay(){
-	/** Switches the local player to game-only input, removes the lobby widgets, shows the match HUD, starts listening for the end of the match and starts the bot on a bot client. */
+	/** Sets game-only input, shows the match HUD, listens for the match end and starts a bot. */
 	Super::BeginPlay();
 
 	if (IsLocalController()){
@@ -34,6 +35,11 @@ void AMPlayerController::BeginPlay(){
 		bEnableMouseOverEvents = false;
 
 		UE_LOG(LogMGame, Verbose, TEXT("[Client] Game input mode set"));
+
+		if (GetNetMode() == NM_Client){
+			GetWorldTimerManager().SetTimer(
+				ClockSyncTimer, this, &AMPlayerController::RequestServerTime, ClockSyncInterval, true, 0.f);
+		}
 	}
 	UMBotComponent::AddToController(this);
 }
@@ -55,8 +61,9 @@ void AMPlayerController::AcknowledgePossession(APawn* NewPawn){
 }
 
 void AMPlayerController::Client_ShowDeathScreen_Implementation(const FString& KillerName, float RespawnServerTime){
-	/** Runs on the owning client when the server reports its death: shows the death screen with the killer and the respawn countdown. */
-	UE_LOG(LogMGame, Log, TEXT("[Client] Died, killed by %s, respawn at server time %.1f"), KillerName.IsEmpty() ? TEXT("someone") : *KillerName, RespawnServerTime);
+	/** Shows the death screen with the killer and the respawn countdown on the owning client. */
+	UE_LOG(LogMGame, Log, TEXT("[Client] Died, killed by %s, respawn at server time %.1f"),
+		KillerName.IsEmpty() ? TEXT("someone") : *KillerName, RespawnServerTime);
 	if (!DeathScreenWidgetClass) return;
 
 	if (!DeathScreenWidget) DeathScreenWidget = CreateWidget<UDeathScreenWidget>(this, DeathScreenWidgetClass);
@@ -65,7 +72,7 @@ void AMPlayerController::Client_ShowDeathScreen_Implementation(const FString& Ki
 }
 
 void AMPlayerController::BindMatchState(){
-	/** Subscribes to the end of the match in the game state and handles a match that has already ended; on a client the game state always exists here, because its arrival is what starts BeginPlay. */
+	/** Subscribes to the match end in the game state and handles a match that has already ended. */
 	AMGameState* MGameState = GetWorld()->GetGameState<AMGameState>();
 	if (!MGameState) return;
 
@@ -74,7 +81,7 @@ void AMPlayerController::BindMatchState(){
 }
 
 void AMPlayerController::HandleMatchOver(int32 WinningTeam){
-	/** Runs on the client when the game state announces the end of the match: turns off the player input, hides the death screen and shows the result. */
+	/** Turns off input, hides the death screen and shows the match result on the client. */
 	UE_LOG(LogMGame, Log, TEXT("[Client] Match over, winning team %d"), WinningTeam);
 
 	if (APawn* ControlledPawn = GetPawn()) ControlledPawn->DisableInput(this);
@@ -85,4 +92,30 @@ void AMPlayerController::HandleMatchOver(int32 WinningTeam){
 void AMPlayerController::HideDeathScreen(){
 	/** Removes the death screen from the viewport if it is shown. */
 	if (DeathScreenWidget) DeathScreenWidget->RemoveFromParent();
+}
+
+void AMPlayerController::RequestServerTime(){
+	/** Sends the client time to the server once per interval to measure the round trip time and the server clock. */
+	Server_RequestServerTime(GetWorld()->GetTimeSeconds());
+}
+
+void AMPlayerController::Server_RequestServerTime_Implementation(double ClientTime){
+	/** Answers a clock measurement with the current server time. */
+	Client_ReportServerTime(ClientTime, GetWorld()->GetTimeSeconds());
+}
+
+void AMPlayerController::Client_ReportServerTime_Implementation(double ClientTime, double ServerTime){
+	/** Adds the answered measurement to the clock estimate. */
+	ClockSync.AddSample(ClientTime, ServerTime, GetWorld()->GetTimeSeconds());
+}
+
+double AMPlayerController::GetSeenServerTime() const{
+	/** Returns the server time the client sees now: estimated server clock minus half the round trip. */
+	const UWorld* World = GetWorld();
+	if (GetNetMode() != NM_Client) return World->GetTimeSeconds();
+	if (!ClockSync.HasSamples()){
+		const AGameStateBase* GameState = World->GetGameState();
+		return GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+	}
+	return ClockSync.GetServerTime(World->GetTimeSeconds()) - ClockSync.GetRoundTripTime() * 0.5;
 }

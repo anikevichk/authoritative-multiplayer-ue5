@@ -10,6 +10,9 @@ UCLASS()
 class UMBotComponent : public UActorComponent
 {
 	GENERATED_BODY()
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FMTestAccess;
+#endif
 
 public:
 	UMBotComponent();
@@ -17,7 +20,8 @@ public:
 	static bool IsBotProcess();
 	static void AddToController(class APlayerController* PlayerController);
 
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void TickComponent(
+		float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
 	UPROPERTY(EditDefaultsOnly, Category = "Bot")
@@ -43,6 +47,7 @@ private:
 	void UpdateTarget(const AMCharacter* Character);
 	void MoveToTarget(AMCharacter* Character) const;
 	void TryAttackTarget(AMCharacter* Character) const;
+	bool CanAttackTarget(const AMCharacter* Character) const;
 
 	int32 ChooseFreeSlot(const class AMGameState* MGameState) const;
 	int32 ChooseBalancingSlot(const class AMGameState* MGameState, const struct FPlayerSelection& OwnSelection) const;

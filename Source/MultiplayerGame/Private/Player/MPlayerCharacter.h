@@ -14,7 +14,7 @@ class MULTIPLAYERGAME_API AMPlayerCharacter : public AMCharacter
 {
 	GENERATED_BODY()
 public:
-	AMPlayerCharacter();
+	AMPlayerCharacter(const FObjectInitializer& ObjectInitializer);
 	virtual void PawnClientRestart() override;
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 
