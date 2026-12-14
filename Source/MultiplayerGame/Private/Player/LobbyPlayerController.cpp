@@ -14,20 +14,22 @@ ALobbyPlayerController::ALobbyPlayerController() {
 }
 
 void ALobbyPlayerController::BeginPlay() {
-	/** Creates the cheat manager on the local client so the lobby test commands can be used, and starts the bot on a bot client. */
+	/** Creates the cheat manager on the local client and starts the bot on a bot client. */
 	Super::BeginPlay();
 	if (IsLocalController()) AddCheats(true);
 	UMBotComponent::AddToController(this);
 }
 
 void ALobbyPlayerController::Server_RequestSlotSelectionChange_Implementation(uint8 SlotID) {
-	/** Runs on the server when a client asks to take a lobby slot; requests sent faster than the minimum interval are rejected. */
+	/** Handles a slot request on the server; requests sent too often are rejected. */
 	if (!GetWorld()) return;
 
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Now - LastSlotRequestTime < SlotRequestMinInterval) {
-		UE_LOG(LogMLobby, Warning, TEXT("[Server] Rejected slot request from %s: too many requests (%.2fs since the last one, minimum %.2fs)"),
-			PlayerState ? *PlayerState->GetPlayerName() : TEXT("unknown player"), Now - LastSlotRequestTime, SlotRequestMinInterval);
+		UE_LOG(LogMLobby, Warning,
+			TEXT("[Server] Rejected slot request from %s: too many requests (%.2fs since the last one, minimum %.2fs)"),
+			PlayerState ? *PlayerState->GetPlayerName() : TEXT("unknown player"), Now - LastSlotRequestTime,
+			SlotRequestMinInterval);
 		return;
 	}
 	LastSlotRequestTime = Now;

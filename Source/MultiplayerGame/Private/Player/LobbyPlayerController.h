@@ -13,6 +13,9 @@ UCLASS()
 class ALobbyPlayerController : public AMenuPlayerController
 {
 	GENERATED_BODY()
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FMTestAccess;
+#endif
 
 public:
 	ALobbyPlayerController();

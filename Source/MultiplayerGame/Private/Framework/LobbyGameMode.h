@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Framework/MGameMode.h"
+#include "Framework/MGameState.h"
 #include "LobbyGameMode.generated.h"
 
 /**
@@ -13,6 +14,9 @@ UCLASS()
 class ALobbyGameMode : public AMGameMode
 {
 	GENERATED_BODY()
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FMTestAccess;
+#endif
 public:
 	ALobbyGameMode();
 	virtual void BeginPlay() override;
@@ -29,4 +33,7 @@ private:
 
 	FTimerHandle StartCountdownTimer;
 	void UpdateStartCountdown();
+	bool AreStartConditionsMet(const AMGameState* MGameState) const;
+	static int32 GetNextStartCountdown(bool bStartConditionsMet, int32 Countdown, int32 Duration);
+	static bool ParseExpectedPlayerCount(const TCHAR* CommandLine, int32& OutCount);
 };

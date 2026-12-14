@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# Packages the client and/or the dedicated server into the next numbered PUBLISH folder.
+# Packages the client and/or the dedicated server into the next PUBLISH folder.
 #
 # Usage:
-#   ./build.sh                           # client + server, Development
-#   ./build.sh -t server                 # server only
-#   ./build.sh -t client --config Shipping
+#   ./build.sh                     # client + server, Development
+#   ./build.sh -t server           # server only
 #
 # Options:
 #   -t, --target TARGET    client | server | all (default all)
-#       --config CONFIG    Development | Shipping (default Development; Shipping has no console)
-#       --no-cook          only compile and stage, reuse previously cooked content
+#       --config CONFIG    Development | Shipping (default Development)
+#       --no-cook          reuse previously cooked content
+#       --no-tests         skip the automated tests
 
 set -euo pipefail
 
 TARGET="all"
 CONFIG="Development"
 COOK="-cook"
+RUN_TESTS=1
 ENGINE_DIR="C:/UnrealEngine"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,7 +30,8 @@ while [[ $# -gt 0 ]]; do
         -t|--target) TARGET="${2,,}"; shift 2 ;;
         --config)    CONFIG="$2"; shift 2 ;;
         --no-cook)   COOK="-skipcook"; shift ;;
-        -h|--help)   sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --no-tests)  RUN_TESTS=0; shift ;;
+        -h|--help)   sed -n '2,/^[^#]/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)           echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
 done
@@ -61,6 +63,11 @@ case "$TARGET" in
     *) echo "Unknown target: $TARGET (client | server | all)" >&2; exit 1 ;;
 esac
 
+# The server logic is checked first, so a broken validation is never packaged
+if [[ $RUN_TESTS -eq 1 ]]; then
+    "$SCRIPT_DIR/tests/test.sh" || { echo "Tests failed, build cancelled (use --no-tests to skip them)" >&2; exit 1; }
+fi
+
 mkdir -p "$PUBLISH_DIR"
 
 if [[ "$TARGET" == "client" || "$TARGET" == "all" ]]; then
@@ -71,4 +78,4 @@ if [[ "$TARGET" == "server" || "$TARGET" == "all" ]]; then
     run_uat "$(next_build_dir ServerBuild)" -server -serverplatform=Win64 -serverconfig="$CONFIG" -noclient
 fi
 
-echo "==> Done. Start with: ./launch.sh"
+echo "==> Done. Start with: ./run/launch.sh"

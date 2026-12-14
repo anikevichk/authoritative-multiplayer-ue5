@@ -1,32 +1,22 @@
 #!/usr/bin/env bash
-# Launches a dedicated server, N player clients and M bot clients that connect to it locally.
+# Launches a local dedicated server with player and bot clients.
 #
 # Usage:
-#   ./launch.sh                          # server + 2 packaged clients
-#   ./launch.sh -c 4                     # server + 4 clients in a grid
-#   ./launch.sh --mode editor            # current code via UnrealEditor.exe (no packaging)
-#   ./launch.sh -c 1 --bots 3            # 1 player + 3 bots without windows
-#   ./launch.sh -c 0 --bots 8            # bots only (load tests)
-#   ./launch.sh -c 10 --visible 2        # 2 clients with windows, 8 without rendering
-#   ./launch.sh --all-logs               # full engine logs instead of the filtered ones
-#   ./launch.sh --stop                   # stop everything started by this script
+#   ./run/launch.sh                  # server + 2 packaged clients
+#   ./run/launch.sh --mode editor    # current code, no packaging
+#   ./run/launch.sh -c 1 --bots 3    # 1 player + 3 bots
+#   ./run/launch.sh --stop           # stop everything
 #
 # Options:
-#   -c, --clients N        number of player clients (default 2)
-#   -b, --bots N           number of bot clients, always without a window (default 0)
-#   -p, --port N           server port (default 7780)
-#   -m, --map PATH         server map (default /Game/Maps/Lobby/L_Lobby)
+#   -c, --clients N        player clients (default 2)
+#   -b, --bots N           bot clients, without a window (default 0)
 #       --mode MODE        packaged | editor (default packaged)
-#       --server-build DIR packaged server folder (default: newest PUBLISH/ServerBuild_*)
-#       --client-build DIR packaged client folder (default: newest PUBLISH/GameBuild_*)
-#       --visible N        only the first N player clients get a window, the rest are headless
-#       --res WxH          client window size (default 800x450)
-#       --max-fps N        client frame rate cap, 0 = unlimited (default 60)
-#       --server-console   show the server log in its own console window
-#       --timeout N        seconds to wait for the server (default 120)
+#       --visible N        only the first N clients get a window
 #       --server-args STR  extra server arguments
-#       --all-logs         write every engine log line (default: project logs, warnings, errors)
-#       --stop             stop processes started by this script
+#       --client-args STR  extra client and bot arguments
+#       --all-logs         full engine logs
+#       --no-tests         skip the automated tests
+#       --stop             stop everything started by this script
 
 set -euo pipefail
 
@@ -45,16 +35,18 @@ MAX_FPS=60
 SERVER_CONSOLE=0
 SERVER_TIMEOUT=120
 SERVER_ARGS=""
+CLIENT_ARGS=""
 ALL_LOGS=0
 STOP=0
+RUN_TESTS=1
 
 # Default log filter: engine messages only from Warning up, project categories in full.
 # Known harmless engine warnings (cursor mapping, stale HLOD actors, slow package loads,
 # the Paragon IK rig asset) are limited to errors.
-LOG_FILTER="global Warning, LogMGame Log, LogMLobby Log, LogMTeam Log, LogMCombat Log, LogMBot Log, LogLiveCoding off, LogPlayerManagement Error, LogWorldPartition Error, LogStreaming Error, LogLinker Error"
+LOG_FILTER="global Warning, LogMGame Log, LogMLobby Log, LogMTeam Log, LogMCombat Log, LogMBot Log, LogMState Log, LogMPerf Log, LogLiveCoding off, LogPlayerManagement Error, LogWorldPartition Error, LogStreaming Error, LogLinker Error"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROJECT_FILE="$PROJECT_DIR/MultiplayerGame.uproject"
 PUBLISH_DIR="$(dirname "$PROJECT_DIR")/PUBLISH"
 LAUNCH_DIR="$PROJECT_DIR/Saved/Launch"
@@ -75,9 +67,11 @@ while [[ $# -gt 0 ]]; do
         --server-console) SERVER_CONSOLE=1; shift ;;
         --timeout)        SERVER_TIMEOUT="$2"; shift 2 ;;
         --server-args)    SERVER_ARGS="$2"; shift 2 ;;
+        --client-args)    CLIENT_ARGS="$2"; shift 2 ;;
         --all-logs)       ALL_LOGS=1; shift ;;
         --stop)           STOP=1; shift ;;
-        -h|--help)        sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --no-tests)       RUN_TESTS=0; shift ;;
+        -h|--help)        sed -n '2,/^[^#]/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)                echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
 done
@@ -150,6 +144,11 @@ mkdir -p "$LAUNCH_DIR"
 if [[ -f "$PID_FILE" ]]; then
     echo "Stopping processes from the previous run..."
     stop_launched
+fi
+
+# The server logic is checked first, so a broken validation is never launched
+if [[ $RUN_TESTS -eq 1 ]]; then
+    "$SCRIPT_DIR/../tests/test.sh" || { echo "Tests failed, launch cancelled (use --no-tests to skip them)" >&2; exit 1; }
 fi
 
 # Executables and base arguments.
@@ -293,6 +292,7 @@ for (( i = 1; i <= CLIENTS + BOTS; i++ )); do
         WIN_Y=$(( (INDEX / GRID_COLUMNS) * (RES_Y + BORDER_Y) ))
         ARGS+=(-windowed "-ResX=$RES_X" "-ResY=$RES_Y" "-WinX=$WIN_X" "-WinY=$WIN_Y")
     fi
+    [[ -n "$CLIENT_ARGS" ]] && read -r -a EXTRA <<< "$CLIENT_ARGS" && ARGS+=("${EXTRA[@]}")
 
     CLIENT_PID="$(start_process "$CLIENT_WINDOW" Normal "$CLIENT_EXE" "${ARGS[@]}")"
     echo "$CLIENT_NAME started (PID $CLIENT_PID)"
@@ -301,4 +301,4 @@ done
 
 echo
 echo "Done. Server log:  tail -f \"$SERVER_LOG\""
-echo "Stop everything:   ./launch.sh --stop"
+echo "Stop everything:   ./run/launch.sh --stop"

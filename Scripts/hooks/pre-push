@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Git hook: checks the 120-char line limit in Source/ and runs tests/test.sh; a failure cancels the push.
+# Enable: git config core.hooksPath Scripts/hooks. Skip once: git push --no-verify
+
+MAX_LINE=120
+REPO_DIR="$(git rev-parse --show-toplevel)"
+
+echo "pre-push: checking line length (max $MAX_LINE)..."
+LONG_LINES=$(cd "$REPO_DIR" && git ls-files -co --exclude-standard -- 'Source/*.cpp' 'Source/*.h' 'Source/*.cs' |
+    while IFS= read -r f; do
+        expand -t4 "$f" | awk -v f="$f" -v max="$MAX_LINE" '{ sub(/\r$/, "") } length > max { print f ":" NR ": " length " chars" }'
+    done)
+if [ -n "$LONG_LINES" ]; then
+    echo "$LONG_LINES" >&2
+    echo "pre-push: lines longer than $MAX_LINE characters, push cancelled (git push --no-verify to skip)" >&2
+    exit 1
+fi
+
+echo "pre-push: running the automated tests..."
+if ! "$REPO_DIR/Scripts/tests/test.sh"; then
+    echo "pre-push: tests failed, push cancelled (git push --no-verify to skip)" >&2
+    exit 1
+fi
