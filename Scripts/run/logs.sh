@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
-# Shows the readable part of the logs from the latest launch.sh run:
-# project messages (LogMGame, LogMLobby, ...), warnings and errors, with the time only.
+# Shows project messages, warnings and errors of the latest launch.sh run.
 #
 # Usage:
-#   ./logs.sh                 # server log
-#   ./logs.sh client_1        # log of client 1
-#   ./logs.sh bot_1           # log of bot 1
-#   ./logs.sh all             # server, all clients and bots, one after another
-#   ./logs.sh server -f       # follow the server log live
-#   ./logs.sh server --run 2026-10-23_20-36-37   # a specific run instead of the latest
+#   ./run/logs.sh                 # server log
+#   ./run/logs.sh client_1        # client 1 (bot_1 for bot 1)
+#   ./run/logs.sh all             # all processes
+#   ./run/logs.sh server -f       # follow live
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LAUNCH_DIR="$(dirname "$SCRIPT_DIR")/Saved/Launch"
+LAUNCH_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)/Saved/Launch"
 
 TARGET="server"
 FOLLOW=0
@@ -23,7 +20,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -f|--follow) FOLLOW=1; shift ;;
         --run)       RUN="$2"; shift 2 ;;
-        -h|--help)   sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)   sed -n '2,/^[^#]/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)           TARGET="$1"; shift ;;
     esac
 done
@@ -36,8 +33,9 @@ else
 fi
 RUN="${RUN%/}"
 
-# Known harmless engine warnings, the same ones launch.sh limits to errors
-NOISE="(LogPlayerManagement|LogWorldPartition|LogStreaming|LogLinker|LogLiveCoding): Warning:"
+# Known harmless engine warnings, the same ones launch.sh limits to errors,
+# and the LogMState lines meant for consistency.py
+NOISE="(LogPlayerManagement|LogWorldPartition|LogStreaming|LogLinker|LogLiveCoding): Warning:|LogMState:|LogMPerf:"
 
 # Keeps project lines, warnings and errors; turns "[2026.10.23-18.37.57:218][429]" into "18:37:57"
 # and collapses repeated messages into one line with a counter.
