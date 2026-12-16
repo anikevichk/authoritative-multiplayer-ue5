@@ -17,7 +17,7 @@ void AMPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 }
 
 void AMPlayerState::CopyProperties(APlayerState* PlayerState) {
-	/** Keeps the team and the bot flag when the PlayerState is recreated during seamless travel; the engine does not copy the bot flag itself. */
+	/** Keeps the team and the bot flag when the PlayerState is recreated during seamless travel. */
 	Super::CopyProperties(PlayerState);
 
 	if (AMPlayerState* NewPlayerState = Cast<AMPlayerState>(PlayerState)) NewPlayerState->TeamID = TeamID;

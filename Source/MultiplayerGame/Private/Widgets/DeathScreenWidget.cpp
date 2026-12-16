@@ -9,12 +9,14 @@ void UDeathScreenWidget::Show(const FString& KillerName, float InRespawnServerTi
 	SetRenderOpacity(0.f);
 
 	if (KillerText){
-		KillerText->SetText(KillerName.IsEmpty() ? FText::GetEmpty() : FText::FromString(FString::Printf(TEXT("Killed by %s"), *KillerName)));
+		KillerText->SetText(KillerName.IsEmpty()
+				? FText::GetEmpty()
+				: FText::FromString(FString::Printf(TEXT("Killed by %s"), *KillerName)));
 	}
 }
 
 void UDeathScreenWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime){
-	/** Fades the screen in and counts down the seconds left to the respawn using the server clock replicated by the game state. */
+	/** Fades in and counts down to the respawn using the replicated server clock. */
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
 	const float Elapsed = GetWorld()->GetTimeSeconds() - ShownTime;
@@ -23,6 +25,7 @@ void UDeathScreenWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 	const AGameStateBase* GameState = GetWorld()->GetGameState();
 	if (!GameState) return;
 
-	const int32 SecondsLeft = FMath::Max(FMath::CeilToInt(RespawnServerTime - GameState->GetServerWorldTimeSeconds()), 0);
+	const int32 SecondsLeft = FMath::Max(
+		FMath::CeilToInt(RespawnServerTime - GameState->GetServerWorldTimeSeconds()), 0);
 	RespawnText->SetText(FText::FromString(FString::Printf(TEXT("Respawn in %d"), SecondsLeft)));
 }

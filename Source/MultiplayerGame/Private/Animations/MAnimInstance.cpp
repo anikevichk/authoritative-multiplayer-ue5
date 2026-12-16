@@ -23,7 +23,8 @@ void UMAnimInstance::NativeUpdateAnimation(float DeltaSeconds) {
 		PreviousRotationSpeed = BodyRotatation;
 
 		YawSpeed = Delta.Yaw/DeltaSeconds;
-		SmoothedYawSpeed = UKismetMathLibrary::FInterpTo(SmoothedYawSpeed, YawSpeed, DeltaSeconds, SmoothedYawLerpSpeed);
+		SmoothedYawSpeed = UKismetMathLibrary::FInterpTo(
+			SmoothedYawSpeed, YawSpeed, DeltaSeconds, SmoothedYawLerpSpeed);
 
 		FRotator ControlRotation = OwnerCharacter->GetBaseAimRotation();
 		LookRotationOffset = UKismetMathLibrary::NormalizedDeltaRotator(ControlRotation, BodyRotatation);

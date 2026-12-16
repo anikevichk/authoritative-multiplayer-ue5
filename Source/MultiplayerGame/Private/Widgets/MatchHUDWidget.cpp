@@ -12,7 +12,7 @@ void UMatchHUDWidget::NativeConstruct(){
 }
 
 void UMatchHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime){
-	/** Shows the score from the point of view of the local player's team and the time left, both read from the replicated game state. */
+	/** Shows the local team's score and the time left from the replicated game state. */
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
 	if (ResultShownTime >= 0.f){
@@ -24,15 +24,18 @@ void UMatchHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	if (!GameState) return;
 
 	const uint8 OwnTeam = GetOwnTeam();
-	ScoreText->SetText(FText::FromString(FString::Printf(TEXT("You %d : %d Enemy"), GameState->GetTeamScore(OwnTeam), GameState->GetTeamScore(1 - OwnTeam))));
+	ScoreText->SetText(FText::FromString(FString::Printf(
+		TEXT("You %d : %d Enemy"), GameState->GetTeamScore(OwnTeam), GameState->GetTeamScore(1 - OwnTeam))));
 
-	const float TimeLeft = GameState->IsMatchOver() ? 0.f : GameState->GetMatchEndServerTime() - GameState->GetServerWorldTimeSeconds();
+	const float TimeLeft = GameState->IsMatchOver()
+		? 0.f
+		: GameState->GetMatchEndServerTime() - GameState->GetServerWorldTimeSeconds();
 	const int32 SecondsLeft = FMath::Max(FMath::CeilToInt(TimeLeft), 0);
 	TimerText->SetText(FText::FromString(FString::Printf(TEXT("%d:%02d"), SecondsLeft / 60, SecondsLeft % 60)));
 }
 
 void UMatchHUDWidget::ShowResult(int32 WinningTeam){
-	/** Darkens the screen and fades in victory in green, defeat in red or draw depending on the winning team and the team of the local player. */
+	/** Darkens the screen and shows victory, defeat or draw for the local player's team. */
 	if (!ResultText) return;
 
 	const bool bDraw = WinningTeam == INDEX_NONE;
